@@ -255,8 +255,8 @@ def reset_game(student_id):
 # ---------------- GAME START ----------------
 
 def start_round():
-    level = st.session_state.wv_level
-
+    # Start a completely fresh round; never reuse a previous level's timer/phase.
+    level = int(st.session_state.wv_level)
     count, timer = get_level_settings(level)
     sequence = create_sequence(count)
 
@@ -265,26 +265,36 @@ def start_round():
     st.session_state.wv_timer = timer
     st.session_state.wv_phase = "memorize"
     st.session_state.wv_started = time.time()
-    st.session_state.wv_deadline = time.time() + timer
+    st.session_state.wv_deadline = st.session_state.wv_started + timer
     st.session_state.wv_result = None
     st.session_state.wv_answers = []
     st.session_state.wv_playing = True
-    st.session_state.wv_round_id = (
-        st.session_state.get("wv_round_id", 0) + 1
-    )
+    st.session_state.wv_round_id = int(st.session_state.get("wv_round_id", 0)) + 1
 
 
 # ---------------- MEMORIZATION PHASE ----------------
 
 def memorization_phase():
     sequence = st.session_state.wv_sequence
-    timer = st.session_state.wv_timer
+    timer = int(st.session_state.wv_timer)
+
+    # Keep the same deadline across Streamlit reruns so every level gets
+    # its own full memorization window and never jumps straight to Recall.
+    deadline = st.session_state.get("wv_deadline")
+    if deadline is None:
+        deadline = time.time() + timer
+        st.session_state.wv_deadline = deadline
+
+    remaining = deadline - time.time()
+    if remaining <= 0:
+        st.session_state.wv_phase = "recall"
+        st.session_state.pop("wv_deadline", None)
+        st.rerun()
+        return
 
     st.markdown("### 🧠 Memorize the sequence")
     st.info("Words યાદ રાખો. શબ્દોનો ક્રમ પણ યાદ રાખવો.")
 
-    # Show words for the current round. The deadline is stored in session_state
-    # so Streamlit reruns cannot accidentally restart the countdown.
     cols = st.columns(2)
     for i, word in enumerate(sequence):
         with cols[i % 2]:
@@ -298,49 +308,23 @@ def memorization_phase():
                 unsafe_allow_html=True
             )
 
-    timer_box = st.empty()
-    progress_box = st.progress(0.0)
-
-    deadline = st.session_state.get("wv_deadline")
-    if deadline is None:
-        deadline = time.time() + timer
-        st.session_state.wv_deadline = deadline
-
-
-    while True:
-        remaining = deadline - time.time()
-        if remaining <= 0:
-            break
-
-        timer_box.markdown(
-            f"""
-            <div class="wv-card" style="text-align:center">
-                <div class="wv-small">MEMORIZATION TIME</div>
-                <div style="font-size:46px;font-weight:900;color:#22D3EE">
-                    {remaining:.1f}s
-                </div>
-            </div>
-            """,
-            unsafe_allow_html=True
-        )
-        progress_box.progress(max(0.0, min(1.0, (timer - remaining) / timer)))
-        time.sleep(0.1)
-
-    timer_box.markdown(
-        """
+    st.markdown(
+        f"""
         <div class="wv-card" style="text-align:center">
-            <div style="font-size:28px;color:#5EEAD4;font-weight:900">
-                MEMORY LOCKED 🔐
+            <div class="wv-small">MEMORIZATION TIME</div>
+            <div style="font-size:46px;font-weight:900;color:#22D3EE">
+                {max(0, int(remaining + 0.99))}s
             </div>
-            <div class="wv-small">Now recall the words in order.</div>
+            <div class="wv-small">Level {st.session_state.wv_level} • Words stay visible until the timer ends</div>
         </div>
         """,
         unsafe_allow_html=True
     )
-    progress_box.progress(1.0)
+    st.progress(max(0.0, min(1.0, (timer - remaining) / timer)))
 
-    st.session_state.wv_phase = "recall"
-    st.session_state.pop("wv_deadline", None)
+    # Short reruns let Streamlit paint the words and refresh the timer,
+    # instead of keeping the browser waiting in one long blocking loop.
+    time.sleep(min(0.5, remaining))
     st.rerun()
 
 
